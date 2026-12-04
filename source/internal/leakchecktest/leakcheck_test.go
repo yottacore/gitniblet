@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
 
-package leakcheck
+package leakchecktest
 
 import (
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	kit "github.com/yottacore/gitniblet/internal/kit/leakcheck"
 )
 
 const envLeak = "GITNIBLET_LEAKCHECK_LEAK"
 
-func TestMain(m *testing.M) { os.Exit(Run(m)) }
+// Run lives in the kit now. Its tests stay.
+func TestMain(m *testing.M) { os.Exit(kit.Run(m)) }
 
 var neverClosed = make(chan struct{})
 
@@ -31,13 +34,13 @@ func TestLeakFailsTheRun(t *testing.T) {
 		name, leak, check string
 		fails             bool
 	}{
-		{"leak", "1", "1", true},
-		{"no leak", "0", "1", false},
-		{"leak, check off", "1", "0", false},
+		{"leak", "1", "", true},
+		{"no leak", "0", "", false},
+		{"leak, check off", "1", "1", false},
 	}
 	for _, c := range cases {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestLeaksAGoroutine$", "-test.count=1")
-		cmd.Env = append(os.Environ(), envLeak+"="+c.leak, EnvOff+"="+c.check)
+		cmd.Env = append(os.Environ(), envLeak+"="+c.leak, kit.Env+"="+c.check)
 		out, err := cmd.CombinedOutput()
 		failed := err != nil
 		if failed != c.fails || (c.fails && !strings.Contains(string(out), "goleak")) {

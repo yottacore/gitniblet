@@ -9,8 +9,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +16,7 @@ import (
 	"github.com/yottacore/gitniblet/enc"
 	"github.com/yottacore/gitniblet/internal/cli"
 	"github.com/yottacore/gitniblet/internal/core/config"
+	"github.com/yottacore/gitniblet/internal/kit/buildinfo"
 	"github.com/yottacore/gitniblet/internal/tui"
 	"github.com/yottacore/gitniblet/internal/web"
 )
@@ -39,39 +38,22 @@ var BuildTime = ""
 // Copyright is the line --version prints under VersionLine.
 const Copyright = "Copyright © 2025-26 Jim Collier."
 
-const crockford = "0123456789abcdefghjkmnpqrstvwxyz"
-
 // BuildNumber is CommitTime as whole minutes since 2000-01-01 UTC, in lowercase
 // Crockford base 32, or "" when nothing usable was stamped.
 func BuildNumber() string {
-	const y2k = 946684800
-	secs, err := strconv.ParseInt(CommitTime, 10, 64)
-	if err != nil || secs < y2k {
-		return ""
-	}
-	n := (secs - y2k) / 60
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for ; n > 0; n /= 32 {
-		b = append(b, crockford[n%32])
-	}
-	slices.Reverse(b)
-	return string(b)
+	// Shared with the other builds now.
+	t, _ := buildinfo.Epoch(CommitTime)
+	return buildinfo.BuildNumber(t)
 }
 
 // VersionLine is what --version prints first: gitniblet v<version> build <build>,
 // then the build date on a non-release build, in the viewer's own time zone.
 func VersionLine() string {
-	line := "gitniblet v" + Version
-	if b := BuildNumber(); b != "" {
-		line += " build " + b
-	}
+	day := ""
 	if t, err := time.Parse(time.RFC3339, BuildTime); err == nil {
-		line += " (" + t.Local().Format("2006-01-02") + ")"
+		day = buildinfo.Day(t, time.Local)
 	}
-	return line
+	return buildinfo.Line("gitniblet", "v"+Version, BuildNumber(), day)
 }
 
 // Run dispatches the given args (os.Args[1:]) to a front-end and returns its

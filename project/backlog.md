@@ -149,6 +149,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements [Feature]: The last open part of 2026102520521033, split out so that item could close.
 	- Estimated effort: Low
 
+- The full run's security step fails on a `net/http` advisory in `go1.26.10`.
+	- ID: 2026120406170284
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: High
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026102407051369
+	- Incorrect behavior [Bug]: govulncheck stops the full run on GO-2026-6859 in `net/http`, under the `toolchain go1.26.10` pin in `source/go.mod`. steps-test dedq7 fails with it.
+	- Expected behavior [Bug]: The security step passes.
+	- Possible cause [Bug]: The advisory is fixed in go1.26.11. Bump the pin, as 2026102407051369 did.
+	- Sweep: every `1.26.x` pin outside `vendor/`. Last time that was `go.mod`, `ci.yml`, and `release.yml`. Enterprise and vendor have their own pins.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Plausible: taken from that change's full-run report, and govulncheck wasn't run again.
+	- Note: High to match 2026102407051369, since the gate fails and the web front-end uses `net/http`.
+
 - A config file of any name and path names the database's files.
 	- ID: 2026102509202821
 	- Type: Feature
@@ -221,6 +236,136 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- The whole suite under `-race` in every full run gets no child here. It's 2026102520474880, which already runs the TUI tests under `-race` and has the same cgo problem to solve.
 
+- A config save replaces a read-only file, and resets a mode set by hand.
+	- ID: 2026120406170281
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170277
+	- Steps to reproduce [Bug]:
+		- Make `settings.shcl` 0444, in a folder that's still writable, then change a setting.
+		- Or make `settings.shcl` or a database's record file 0600, then save it.
+	- Incorrect behavior [Bug]: The read-only file is replaced and comes back 0644. Before, the save failed with permission denied. A 0600 file also comes back 0644, the mode `save` passes.
+	- Expected behavior [Bug]: A read-only config isn't written, and a save never loosens the mode a file already has. `webcreds.shcl` going back to 0600 is intended.
+	- Possible cause [Bug]: `save` in `config/shclfile.go` now writes a temp file and renames it over the old one, which doesn't look at the old file's mode. The shared kit's side is tracked on its own, and this item is `save`'s side.
+	- Origin: The shared kit change on branch `toolkit-std`. Confirmed: through the kit's write, a 0444 file in a writable folder was replaced, and a 0600 file came back 0644.
+	- Note: A save also needs write access to the folder now, where before it needed only the file.
+
+- A config save through a link to a missing file fails.
+	- ID: 2026120406170277
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170281
+	- Steps to reproduce [Bug]:
+		- Make `settings.shcl` a symlink to a file that isn't there yet, in a folder that is, then change a setting.
+	- Incorrect behavior [Bug]: The save fails with `lstat <target>: no such file or directory`. Before, it created the target.
+	- Expected behavior [Bug]: The target is created, and the link stays a link.
+	- Possible cause [Bug]: `save` now goes through the shared kit's write, which refuses a link to nothing.
+	- Origin: The shared kit change on branch `toolkit-std`. Confirmed: the old open created the target, and the kit's write returned the lstat error.
+
+- On Windows a config save can fail while another process has the file open.
+	- ID: 2026120406170274
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170281
+	- Target OS: Windows
+	- Incorrect behavior [Bug]: `save` now renames a temp file over the config. Windows refuses that rename while any process has the file open without delete sharing. Go's own `os.Open` doesn't ask for delete sharing, so a second gitniblet reading the same config at that moment fails the save. So can a virus scanner. Before, the save opened the file for writing, which those readers allow.
+	- Expected behavior [Bug]: A save outlasts a short-lived reader, such as by retrying the rename a few times.
+	- Reproduced [Bug]: No.
+	- Origin: The shared kit change on branch `toolkit-std`. Plausible: read only. Go 1.26's `syscall.Open` on Windows shares read and write, and not delete.
+
+- The leak line says on when goleak is off.
+	- ID: 2026120406170270
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170246, 2026102520521021
+	- Steps to reproduce [Bug]:
+		- Run `cicd.bash --list`, or a full run, with `CICD_NO_LEAKCHECK=1` already set, and neither a leak flag nor `GITNIBLET_LEAKCHECK`.
+	- Incorrect behavior [Bug]: goleak is off on this host and in the container. `--list` and the run header still say "Leak checks: on", and the soak test still runs. The test boxes run goleak, since `remote-test.bash` sends only `GITNIBLET_LEAKCHECK=0`.
+	- Expected behavior [Bug]: The leak line, the soak plan, the container, and the boxes agree.
+	- Possible cause [Bug]: The run header, the soak plan, and `--list`'s leak line in `cicd.bash`, about L405, L553, and L615, read only `GITNIBLET_LEAKCHECK`.
+	- Origin: The shared kit change on branch `toolkit-std`, which moved goleak's off switch to `CICD_NO_LEAKCHECK`. Plausible: read only.
+
+- A read can miss log entries while a GC pass rotates the log.
+	- ID: 2026120406170267
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Incorrect behavior [Bug]: `ReadAll` can return part of the log, with no warning, when a GC `Rotate` removes segments while it reads. `readLogFile` skips a file that's gone.
+	- Expected behavior [Bug]: A read sees the whole log from before the rotate or after it, or retries.
+	- Reproduced [Bug]: Under a race run, dev missed entries in 93 of 711 reads, and branch `toolkit-std` in 32 of 891.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Confirmed by the race run above.
+
+- davbw's stray-temp check can't fail.
+	- ID: 2026120406170263
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Incorrect behavior [Bug]: `TestRotateRefusesWhenASealedSegmentGrew` grows the segment before it calls `Rotate`, so `Rotate` refuses before it stages anything. The check that no temp file is left has nothing to find.
+	- Expected behavior [Bug]: The test gets `Rotate` to stage its temp and then refuse, then checks that the temp is gone.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Confirmed: a broken copy of `Rotate` that never removes its temp still passed.
+
+- A sync can commit a GC pass's temp file.
+	- ID: 2026120406170260
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Incorrect behavior [Bug]: `ensureIgnores` in `txlog/sync.go` doesn't list `*.tmp`, and the sync stages with `git add -A`. A sync that runs while `Rotate` has its temp file staged commits it. A crash between the stage and the rename leaves the temp behind, and nothing removes it, so every later sync has it too.
+	- Expected behavior [Bug]: The log folder's ignore list covers the temp file.
+	- Origin: Already on dev at 9d432f9, with the old `<segment>.tmp` name too. Found in the review of the shared kit change on branch `toolkit-std`. Plausible: read only.
+
+- steps-test dedq3 and dedq9 fail under a CPU cap.
+	- ID: 2026120406170256
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Incorrect behavior [Bug]: With `GITNIBLET_JOBS_CAP` set, both fail, though the job counts and the container args they check are right. Both expect half of `nproc` and don't allow for the cap.
+	- Expected behavior [Bug]: Both expect the capped count when a cap is set.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`, whose gate ran dedq9 without the cap. Plausible: read only.
+
+- Every run prunes docker's build cache, which other projects share.
+	- ID: 2026120406170253
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026102416210002
+	- Incorrect behavior [Bug]: The docker cleanup in `cicd.bash`, about L986, runs `docker builder prune -f --filter until=168h` on every run. Build cache has no project label, so this removes week-old cache that other projects on the same machine still use. The closing line also says it removed it.
+	- Expected behavior [Bug]: A run removes only what it made, and leaves the shared build cache to docker's own GC.
+	- Against: 2026102416210002, whose cleanup rule asks for this prune.
+	- Origin: Already on dev at 9d432f9, from 2026102416210002. Found in the review of the shared kit change on branch `toolkit-std`. Plausible: read only.
+
+- `remote-windows.ps1` has a non-ASCII line, and no lint covers it.
+	- ID: 2026120406170249
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Incorrect behavior [Bug]: Its copyright line, L12, has non-ASCII characters, so PSScriptAnalyzer wants the file saved with a BOM. No pipeline step runs PSScriptAnalyzer over it.
+	- Expected behavior [Bug]: The script passes PSScriptAnalyzer, and a lint step checks it.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Plausible: the non-ASCII line was seen, and PSScriptAnalyzer wasn't run.
+
 - The Soak test and Race tests steps may print their FAIL line twice.
 	- ID: 2026102810331959
 	- Type: Bug
@@ -258,6 +403,31 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior [Bug]: `Log.Append` in `txlog/txlog.go` closes its file in a defer and returns only the write's error. `appendLinesOnce` in `txlog/sync.go` does the same. A write the OS takes but fails to flush, such as on a network share, reports success.
 	- Expected behavior [Bug]: Each returns Close's error when the write itself passed.
 	- Reproduced [Bug]: No. Found by the CodeQL step's go/unhandled-writable-file-close.
+
+- Test that the leak switch reaches the tests.
+	- ID: 2026120406170246
+	- Type: Task
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170270
+	- Requirements [Feature]:
+		- Today defqc in `flags-test.bash` checks only the "Leak checks:" line. Dropping the line in `cicd.bash` that sets `CICD_NO_LEAKCHECK`, the container's `-e CICD_NO_LEAKCHECK`, or the mapping in `remote-unix.bash` or `remote-windows.ps1` fails no test.
+		- Check that `--no-leakcheck` and `GITNIBLET_LEAKCHECK=0` export `CICD_NO_LEAKCHECK`, that `--leakcheck` clears it, and that dedq9 sees `-e CICD_NO_LEAKCHECK`.
+	- Origin: The shared kit change on branch `toolkit-std`. Plausible: read only.
+
+- Test the `gc` command.
+	- ID: 2026120406170242
+	- Type: Task
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Requirements [Feature]:
+		- Today no test runs `gc`, which `gcLog` in `cli/cli.go` handles.
+		- Add a cli test that collects a deleted row through `gc`, then checks the count it prints and the log it leaves.
+	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Confirmed: no test file names `gc` or `gcLog`.
 
 - A user table that restates a built-in table merges into it, as a system field does.
 	- ID: 2026102409431186

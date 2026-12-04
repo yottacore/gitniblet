@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/yottacore/gitniblet/internal/kit/atomicfile"
 )
 
 // GC returns the entries that survive a collection pass. Collectible: every
@@ -177,16 +179,19 @@ func (l *Log) Rotate(keep []Entry, snap *Snapshot) (string, error) {
 	}
 	// Stage under a temporary name so a log that moved under us costs nothing
 	// but a re-run - there is no half-rotated state to clean up by hand.
-	tmp := seg + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+	tmp, err := atomicfile.Stage(seg, 0o644, func(f *os.File) error {
+		_, err := f.Write(buf.Bytes())
+		return err
+	})
+	if err != nil {
 		return "", err
 	}
 	if err := unchanged(old); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
-	if err := os.Rename(tmp, seg); err != nil {
-		os.Remove(tmp)
+	// Kit drops the temp if this fails.
+	if err := atomicfile.Commit(tmp, seg); err != nil {
 		return "", err
 	}
 	for _, file := range old {

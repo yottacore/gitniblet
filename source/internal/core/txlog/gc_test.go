@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yottacore/gitniblet/internal/kit/gittest"
 )
 
 // ID: d9e0z
@@ -109,6 +111,7 @@ func TestRotateAndMultiSegmentRead(t *testing.T) {
 // dir is staged: new segment, deleted live file).
 // ID: d9e11
 func TestRotationSyncs(t *testing.T) {
+	gittest.Isolate(t)
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	mustGit(t, base, "init", "--bare", remote)
@@ -376,6 +379,7 @@ func TestRotateRefusesWhenASealedSegmentGrew(t *testing.T) {
 // which no merge driver resolves - so the peer's sync fails, and keeps failing.
 // ID: davbx
 func TestRotationDoesNotWedgeAPeersSync(t *testing.T) {
+	gittest.Isolate(t)
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	mustGit(t, base, "init", "--bare", remote)

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/yottacore/gitniblet/internal/leakcheck"
+	"github.com/yottacore/gitniblet/internal/kit/leakcheck"
 )
 
 func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }

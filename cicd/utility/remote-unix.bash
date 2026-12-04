@@ -37,6 +37,7 @@ trap fCleanup EXIT
 cd "${work}" || exit 1
 mkdir -p tmp logs
 export TMPDIR="${work}/tmp"
+[[ "${GITNIBLET_LEAKCHECK:-}" != "0" ]]  ||  export CICD_NO_LEAKCHECK=1
 # shellcheck source=include/temp-run.bash
 source "${work}/cicd/utility/include/temp-run.bash"
 fConfigHome_Use "${work}/tmp" || exit 1

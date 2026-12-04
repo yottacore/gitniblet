@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 ## The test binaries write UTF-8. With no console this can throw, and the default then only garbles non-ASCII.
 try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }
 (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
-if ($LeakCheck -eq '0') { $env:GITNIBLET_LEAKCHECK = '0' }
+if ($LeakCheck -eq '0') { $env:GITNIBLET_LEAKCHECK = '0'; $env:CICD_NO_LEAKCHECK = '1' }
 
 ## Only the folder remote-test.bash made for this run, never a link.
 function Remove-RunFolder {

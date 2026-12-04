@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/yottacore/gitniblet/internal/leakcheck"
+	"github.com/yottacore/gitniblet/internal/kit/leakcheck"
 )
 
 // Every app a test builds reads the user's settings, and so the registry.

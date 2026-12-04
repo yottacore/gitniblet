@@ -266,11 +266,13 @@ fMain(){
 	if fIsHandsOff; then
 		doQuietly=1  doInstall=0  doHooks=0  doPublish=0  doDemo=0  doFormat=0  doSync=0
 	fi
-	## internal/leakcheck reads it, here, in the container and on the boxes.
+	## The kit's leakcheck reads CICD_NO_LEAKCHECK, set from GITNIBLET_LEAKCHECK here, in the container and on the boxes.
 	case "${leakOpt}" in
 		--no-leakcheck) export GITNIBLET_LEAKCHECK=0 ;;
 		--leakcheck)    export GITNIBLET_LEAKCHECK=1 ;;
 	esac
+	[[ "${GITNIBLET_LEAKCHECK:-}" != "0" ]]  ||  export CICD_NO_LEAKCHECK=1
+	[[ "${GITNIBLET_LEAKCHECK:-}" != "1" ]]  ||  unset CICD_NO_LEAKCHECK
 
 	## Commit message: -m wins; else auto-generate when running quiet/unattended.
 	## An empty message when interactive lets the publish step open an editor.
@@ -929,7 +931,7 @@ fStage_Container(){
 		--cpus "${GITNIBLET_JOBS_MAX}" --cpu-shares 256 "${ctrMem[@]}" --user "$(id -u):$(id -g)"
 		-v "${dirPath_Base}:${dirPath_Base}" -v "${containerVolume}:/cache" -w "${dirPath_Base}"
 		-v "${runDir}:${runDir}" -e GITNIBLET_RUN_DIR -e HOST_TEMP -e TMPDIR -e TEMP -e TMP -e GITNIBLET_IN_CONTAINER=1
-		-e GITNIBLET_STEPS -e GITNIBLET_LEAKCHECK -e "GITNIBLET_JOBS_CAP=${GITNIBLET_JOBS_MAX}")
+		-e GITNIBLET_STEPS -e GITNIBLET_LEAKCHECK -e CICD_NO_LEAKCHECK -e "GITNIBLET_JOBS_CAP=${GITNIBLET_JOBS_MAX}")
 	((doKeepTemp))  ||  runArgs+=(--rm)
 	## The host's time zone, for the step lines' local time.
 	[[ ! -f /etc/localtime ]]  ||  runArgs+=(-v /etc/localtime:/etc/localtime:ro)
