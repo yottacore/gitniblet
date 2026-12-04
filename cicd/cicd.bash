@@ -197,6 +197,11 @@ fSyntax(){  { ((doQuietly)) || ((wasShown_Syntax)); } && return; wasShown_Syntax
 	fEcho_Clean "fuzz, -race, the soak test and CodeQL, or when the 1-minute load is over half"
 	fEcho_Clean "of them, checked before each step."
 	fEcho_Clean ""
+	fEcho_Clean "CICD_MEM_CAP caps memory with no swap: a size like 24g, or none. The default"
+	fEcho_Clean "is a third of the RAM, 4g to 32g. The container gets it, and so does the run"
+	fEcho_Clean "on this host, in a user scope where systemd-run --user works. A step killed"
+	fEcho_Clean "at the cap exits 137."
+	fEcho_Clean ""
 	fEcho_Clean "The run log goes to cicd/artifacts/lint/, or to GITNIBLET_LOG_DIR when it's set,"
 	fEcho_Clean "as the pipeline's own tests do for the runs they start. GITNIBLET_HOOKS_DIR stands in"
 	fEcho_Clean "for ../private/cicd-hooks the same way."
@@ -921,7 +926,7 @@ fStage_Container(){
 	fSteps_Export
 	local -a runArgs=(--init
 		--name "${projectName}-${runStamp}-pipeline" --label "dev.project=${projectName}" --label "dev.run=${runStamp}"
-		--cpus "${GITNIBLET_JOBS_MAX}" --cpu-shares 256 --user "$(id -u):$(id -g)"
+		--cpus "${GITNIBLET_JOBS_MAX}" --cpu-shares 256 "${ctrMem[@]}" --user "$(id -u):$(id -g)"
 		-v "${dirPath_Base}:${dirPath_Base}" -v "${containerVolume}:/cache" -w "${dirPath_Base}"
 		-v "${runDir}:${runDir}" -e GITNIBLET_RUN_DIR -e HOST_TEMP -e TMPDIR -e TEMP -e TMP -e GITNIBLET_IN_CONTAINER=1
 		-e GITNIBLET_STEPS -e GITNIBLET_LEAKCHECK -e "GITNIBLET_JOBS_CAP=${GITNIBLET_JOBS_MAX}")
@@ -1247,6 +1252,22 @@ source "${meDir}/utility/include/sync.bash"
 ## Dogfood copies, skipped when in use (fDogfood)
 source "${meDir}/utility/include/dogfood.bash"
 
+## Memory cap, CICD_MEM_CAP (fMemCap, fMemCap_Scope). A bad value stops here,
+## before anything starts. This run then goes into a capped user scope, once,
+## so the host steps (Race tests, Pipeline tests, profiler, demo, and all of it
+## under --no-container) are capped too. The container is dockerd's child, not
+## this run's, so it takes the same cap through ctrMem. A step killed at the
+## cap exits 137.
+source "${meDir}/utility/include/mem-cap.bash"
+fMemCap  ||  fThrowError "CICD_MEM_CAP '${CICD_MEM_CAP:-}' isn't a size like 24g, or none."
+if ((! inContainer)) && [[ -z "${GITNIBLET_MEM_SCOPE:-}" ]]; then
+	fMemCap_Scope
+	if ((${#memScope[@]})); then
+		export GITNIBLET_MEM_SCOPE="${memCap}"
+		exec "${memScope[@]}" bash "${mePath}" "${@}"
+	fi
+fi
+
 ## Invoke main
 fMain  "${@}"
 
@@ -1292,3 +1313,4 @@ fMain  "${@}"
 ##		- 20261028 JC: CodeQL step, from a pinned bundle over the module and vendor/.
 ##		- 20261028 JC: Dogfood also copies dogfood_gitniblet.ps1 and its launchers.
 ##		- 20261028 JC: FreeBSD .pkg in packaging, from a goreleaser build hook.
+##		- 20261109 JC: Memory cap with no swap, CICD_MEM_CAP, on the container and on the run in a user scope.
