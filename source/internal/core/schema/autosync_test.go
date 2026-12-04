@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yottacore/gitniblet/internal/core/txlog"
+	"github.com/yottacore/gitniblet/internal/kit/gittest"
 )
 
 const syncDDL = "tables:\n" +
@@ -21,20 +22,14 @@ const syncDDL = "tables:\n" +
 
 func gitrun(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
+	gittest.Git(t, dir, args...)
 }
 
 // Auto-sync end to end: client A writes and syncs; client B's background
 // loop pulls the entry and full-replays it into B's view.
 // ID: d9e0a
 func TestAutoSyncPullsAndReplays(t *testing.T) {
+	gittest.Isolate(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

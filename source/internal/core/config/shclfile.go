@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/yottacore/gitniblet/internal/core/shclio"
+	"github.com/yottacore/gitniblet/internal/kit/atomicfile"
 )
 
 // Shared load/save plumbing for the three registry files. They differ only in
@@ -40,15 +41,7 @@ func loadLenient(path string) *shclio.Doc {
 // save writes a document, naming its format, creating nothing but the file - the
 // caller makes the directory, since only it knows the right mode.
 func save(path string, doc *shclio.Doc, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(shclio.Text(doc))
-	if cerr := f.Close(); err == nil {
-		err = cerr // a close error here means a truncated record on disk
-	}
-	return err
+	return atomicfile.WriteFile(path, []byte(shclio.Text(doc)), perm)
 }
 
 // setIfSet writes a string leaf only when it carries something, so an unset

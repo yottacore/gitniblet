@@ -15,7 +15,8 @@ import (
 
 	"github.com/yottacore/gitniblet/internal/core/schema"
 	"github.com/yottacore/gitniblet/internal/core/txlog"
-	"github.com/yottacore/gitniblet/internal/leakcheck"
+	"github.com/yottacore/gitniblet/internal/kit/gittest"
+	"github.com/yottacore/gitniblet/internal/kit/leakcheck"
 )
 
 const (
@@ -54,8 +55,7 @@ func TestSoak(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	// Sync commits with whatever git config it finds, so keep the box's out.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	gittest.Isolate(t)
 	base := t.TempDir()
 
 	var ws workspace
@@ -100,7 +100,7 @@ func TestSoakCatchesLeaks(t *testing.T) {
 	}
 	for leak, want := range map[string]string{"goroutine": "goroutines kept climbing", "heap": "heap in use kept climbing"} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSoak$", "-test.count=1")
-		cmd.Env = append(os.Environ(), envTime+"=1ns", envLeak+"="+leak, leakcheck.EnvOff+"=0")
+		cmd.Env = append(os.Environ(), envTime+"=1ns", envLeak+"="+leak, leakcheck.Env+"=1")
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), want) {
 			t.Errorf("%s leak: want TestSoak to fail on it, got err=%v\n%s", leak, err, out)
@@ -178,11 +178,7 @@ func identity(t *testing.T, dir string) {
 
 func gitrun(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
+	gittest.Git(t, dir, args...)
 }
 
 // One user's session: open, which replays the log, then write, sync, replay

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yottacore/gitniblet/internal/kit/gittest"
 )
 
 // ID: d9e17
@@ -28,6 +30,7 @@ func TestInRepoAndSkip(t *testing.T) {
 
 // ID: d9e18
 func TestSyncCommitsLocally(t *testing.T) {
+	gittest.Isolate(t)
 	dir := t.TempDir()
 	gitInit(t, dir)
 	lg, _ := Open(dir)
@@ -50,6 +53,7 @@ func TestSyncCommitsLocally(t *testing.T) {
 // syncing through a shared remote (union merge + canonical replay order).
 // ID: d9e19
 func TestTwoClientsConverge(t *testing.T) {
+	gittest.Isolate(t)
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	if _, err := gitOut(base, "-c", "init.defaultBranch=main", "init", "--bare", remote); err != nil {
@@ -116,13 +120,10 @@ func clone(t *testing.T, base, remote, name string) string {
 	return dir
 }
 
+// Now a thin wrapper over the kit.
 func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := gitOut(dir, args...)
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return out
+	return gittest.Git(t, dir, args...)
 }
 
 func txIDs(t *testing.T, lg *Log) []string {
@@ -157,6 +158,7 @@ func equal(a, b []string) bool {
 
 // ID: d9hsq
 func TestRepoAccount(t *testing.T) {
+	gittest.Isolate(t)
 	dir := t.TempDir()
 	if RepoAccount(dir) != "" {
 		t.Fatal("a non-repo dir should have no account")
@@ -176,6 +178,7 @@ func TestRepoAccount(t *testing.T) {
 // (Code Review 20260805 item 12).
 // ID: defpv
 func TestSyncLeavesViewAndKeyOut(t *testing.T) {
+	gittest.Isolate(t)
 	dir := t.TempDir()
 	gitInit(t, dir)
 	lg, _ := Open(dir)
