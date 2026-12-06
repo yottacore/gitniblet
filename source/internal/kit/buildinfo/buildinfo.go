@@ -58,7 +58,9 @@ func Epoch(stamp string) (time.Time, bool) {
 }
 
 // VCSTime is the commit time Go records for a build made in a checkout. A
-// test binary has none, and nor does a build from a source tarball.
+// test binary has none, and nor does a build from a source tarball. A time
+// before 2000 is false, as Epoch's is, so a plain go build of such a commit
+// reads the same as an unstamped build.
 func VCSTime(info *debug.BuildInfo) (time.Time, bool) {
 	if info == nil {
 		return time.Time{}, false
@@ -66,7 +68,10 @@ func VCSTime(info *debug.BuildInfo) (time.Time, bool) {
 	for _, s := range info.Settings {
 		if s.Key == "vcs.time" {
 			t, err := time.Parse(time.RFC3339, s.Value)
-			return t, err == nil
+			if err != nil || t.Unix() < y2k {
+				return time.Time{}, false
+			}
+			return t, true
 		}
 	}
 	return time.Time{}, false
