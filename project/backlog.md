@@ -32,6 +32,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- On Windows a config save can fail while another process has the file open.
+	- ID: 2026120406170274
+	- Type: Bug
+	- Status: Testing
+	- Needs external testing: On Windows, a config save while another process has the file open.
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170281
+	- Target OS: Windows
+	- Incorrect behavior [Bug]: `save` now renames a temp file over the config. Windows refuses that rename while any process has the file open without delete sharing. Go's own `os.Open` doesn't ask for delete sharing, so a second gitniblet reading the same config at that moment fails the save. So can a virus scanner. Before, the save opened the file for writing, which those readers allow.
+	- Expected behavior [Bug]: A save outlasts a short-lived reader, such as by retrying the rename a few times.
+	- Reproduced [Bug]: No.
+	- Origin: The shared kit change on branch `toolkit-std`. Plausible: read only. Go 1.26's `syscall.Open` on Windows shares read and write, and not delete.
+	- Progress log:
+		- 20261206: The shared kit copy on branch `kit-touchup` tries the rename again for about a second when Windows refuses it with access denied or a sharing violation. That applies to `save` and to the GC's `Rotate`. It hasn't run on Windows yet, and floss doesn't have a test for it.
+	- Branch: kit-touchup
+
 - `cleanup-test.bash` dedpb can take 30s to stop after Ctrl+C under load.
 	- ID: 2026102520025738
 	- Type: Bug
@@ -164,6 +182,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: Already on dev at 9d432f9. Found in the review of the shared kit change on branch `toolkit-std`. Plausible: taken from that change's full-run report, and govulncheck wasn't run again.
 	- Note: High to match 2026102407051369, since the gate fails and the web front-end uses `net/http`.
 
+- A web login save leaves `webusers.shcl` readable by other users when its mode was loosened.
+	- ID: 2026120606124368
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Avg
+	- Opened: 20261206-061243
+	- Opened by: JC
+	- Related IDs: 2026120406170281
+	- Steps to reproduce [Bug]:
+		- Make `webusers.shcl` 0644, then set a web login with `gitniblet webuser <name>`.
+	- Incorrect behavior [Bug]: The file stays 0644, so any local user can read the password hashes and run guesses against them offline. The first shared kit change set it back to 0600 on each save.
+	- Expected behavior [Bug]: After a save, `webusers.shcl` can't be read by group or other users.
+	- Possible cause [Bug]: `save` in `config/shclfile.go` writes through the shared kit, which now keeps a replaced file's mode. So the 0600 that `WebCreds.Save` passes sets only a new file's mode. The comment on `WebCreds.Save` in `config/webcreds.go` still says it writes 0600.
+	- Origin: The shared kit change on branch `kit-touchup`. Confirmed: through `WebCreds.Save`, a 0644 or 0664 file came back 0600 before the change and kept its mode after it. Before the first kit change, the old in-place save kept the mode too.
+	- Note: A fix in floss alone could chmod the file to 0600 after a good save in `WebCreds.Save`. Or the web server could refuse to start in proxied mode while the file is readable by group or other users.
+
 - A config file of any name and path names the database's files.
 	- ID: 2026102509202821
 	- Type: Feature
@@ -236,23 +270,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- The whole suite under `-race` in every full run gets no child here. It's 2026102520474880, which already runs the TUI tests under `-race` and has the same cgo problem to solve.
 
-- A config save replaces a read-only file, and resets a mode set by hand.
-	- ID: 2026120406170281
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-061702
-	- Opened by: JC
-	- Related IDs: 2026120406170277
-	- Steps to reproduce [Bug]:
-		- Make `settings.shcl` 0444, in a folder that's still writable, then change a setting.
-		- Or make `settings.shcl` or a database's record file 0600, then save it.
-	- Incorrect behavior [Bug]: The read-only file is replaced and comes back 0644. Before, the save failed with permission denied. A 0600 file also comes back 0644, the mode `save` passes.
-	- Expected behavior [Bug]: A read-only config isn't written, and a save never loosens the mode a file already has. `webcreds.shcl` going back to 0600 is intended.
-	- Possible cause [Bug]: `save` in `config/shclfile.go` now writes a temp file and renames it over the old one, which doesn't look at the old file's mode. The shared kit's side is tracked on its own, and this item is `save`'s side.
-	- Origin: The shared kit change on branch `toolkit-std`. Confirmed: through the kit's write, a 0444 file in a writable folder was replaced, and a 0600 file came back 0644.
-	- Note: A save also needs write access to the folder now, where before it needed only the file.
-
 - A config save through a link to a missing file fails.
 	- ID: 2026120406170277
 	- Type: Bug
@@ -267,20 +284,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior [Bug]: The target is created, and the link stays a link.
 	- Possible cause [Bug]: `save` now goes through the shared kit's write, which refuses a link to nothing.
 	- Origin: The shared kit change on branch `toolkit-std`. Confirmed: the old open created the target, and the kit's write returned the lstat error.
-
-- On Windows a config save can fail while another process has the file open.
-	- ID: 2026120406170274
-	- Type: Bug
-	- Status: Queued
-	- Priority [Feature|Enhancement] | Severity [Bug]: Low
-	- Opened: 20261204-061702
-	- Opened by: JC
-	- Related IDs: 2026120406170281
-	- Target OS: Windows
-	- Incorrect behavior [Bug]: `save` now renames a temp file over the config. Windows refuses that rename while any process has the file open without delete sharing. Go's own `os.Open` doesn't ask for delete sharing, so a second gitniblet reading the same config at that moment fails the save. So can a virus scanner. Before, the save opened the file for writing, which those readers allow.
-	- Expected behavior [Bug]: A save outlasts a short-lived reader, such as by retrying the rename a few times.
-	- Reproduced [Bug]: No.
-	- Origin: The shared kit change on branch `toolkit-std`. Plausible: read only. Go 1.26's `syscall.Open` on Windows shares read and write, and not delete.
+	- Progress log:
+		- 20261206: The save still fails after the shared kit copy on branch `kit-touchup`, with the same lstat error, because the kit still refuses a link to nothing.
 
 - The leak line says on when goleak is off.
 	- ID: 2026120406170270
@@ -403,6 +408,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior [Bug]: `Log.Append` in `txlog/txlog.go` closes its file in a defer and returns only the write's error. `appendLinesOnce` in `txlog/sync.go` does the same. A write the OS takes but fails to flush, such as on a network share, reports success.
 	- Expected behavior [Bug]: Each returns Close's error when the write itself passed.
 	- Reproduced [Bug]: No. Found by the CodeQL step's go/unhandled-writable-file-close.
+
+- A read-only database record or settings file stops saving, and nothing says so.
+	- ID: 2026120606133136
+	- Type: Bug
+	- Status: Queued
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261206-061331
+	- Opened by: JC
+	- Related IDs: 2026120406170281
+	- Steps to reproduce [Bug]:
+		- Make a database's `config.shcl` 0444, then open that database in the CLI or the TUI.
+		- Or make `settings.shcl` 0444, then pick a theme in the TUI.
+	- Incorrect behavior [Bug]: The save is refused with permission denied, and the caller drops the error. The last-opened time stops changing, or the theme is gone at the next start. No message says why.
+	- Expected behavior [Bug]: A refused save of either file shows a warning.
+	- Possible cause [Bug]: `cli/cli.go` L122 and `tui/tui.go` L75 ignore the error from `Touch`, and `setTheme` in `tui/theme.go` ignores the one from `Settings.Save`. The first shared kit change replaced a read-only file, so these saves went through.
+	- Origin: The shared kit change on branch `kit-touchup`. Confirmed: through `DBConfig.Save` and `Settings.Save`, a 0444 file is refused and left as it was, and each caller drops the error with `_ =`. Before the first kit change, the old in-place save refused a read-only file too, and the same callers dropped that error.
 
 - Test that the leak switch reaches the tests.
 	- ID: 2026120406170246
@@ -2109,6 +2130,32 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1024
 	- Test case: No test ID, since it's a scan, not a test. The govulncheck step in every full run and in hosted CI fails on it. It listed both advisories at v0.21.0 and lists none at v0.41.0.
 	- Closed: 20261024-071232
+
+- A config save replaces a read-only file, and resets a mode set by hand.
+	- ID: 2026120406170281
+	- Type: Bug
+	- Status: Done
+	- Priority [Feature|Enhancement] | Severity [Bug]: Low
+	- Opened: 20261204-061702
+	- Opened by: JC
+	- Related IDs: 2026120406170277, 2026120606124368
+	- Steps to reproduce [Bug]:
+		- Make `settings.shcl` 0444, in a folder that's still writable, then change a setting.
+		- Or make `settings.shcl` or a database's record file 0600, then save it.
+	- Incorrect behavior [Bug]: The read-only file is replaced and comes back 0644. Before, the save failed with permission denied. A 0600 file also comes back 0644, the mode `save` passes.
+	- Expected behavior [Bug]: A read-only config isn't written, and a save never loosens the mode a file already has. `webcreds.shcl` going back to 0600 is intended.
+	- Possible cause [Bug]: `save` in `config/shclfile.go` now writes a temp file and renames it over the old one, which doesn't look at the old file's mode. The shared kit's side is tracked on its own, and this item is `save`'s side.
+	- Origin: The shared kit change on branch `toolkit-std`. Confirmed: through the kit's write, a 0444 file in a writable folder was replaced, and a 0600 file came back 0644.
+	- Note: A save also needs write access to the folder now, where before it needed only the file.
+	- Progress log:
+		- 20261206: The shared kit copy on branch `kit-touchup` keeps a replaced file's mode, and refuses a file without its owner write bit, as the old in-place save did. It was checked through `Settings.Save`, `WebCreds.Save`, and `DBConfig.Save` before and after. A 0444 or 0400 file is now refused and left as it was, and a 0600, 0640, or 0664 file keeps its mode.
+		- 20261206: The line that says `webcreds.shcl` going back to 0600 is intended no longer holds. The file is `webusers.shcl`, and the kit now keeps its old mode too. That part is 2026120606124368.
+		- 20261206: The note about the folder still holds, since the kit still writes a temp file and renames it.
+	- Actual fix [Bug]: The shared kit's write keeps a replaced file's mode and refuses a read-only one.
+	- Branch: kit-touchup
+	- Test case: None in floss. The shared kit's own tests pin both rules, and floss doesn't copy them.
+	- Acceptance signoff: Self-closed: checked through the 3 config saves before and after the change.
+	- Closed: 20261206-061331
 
 - Pickers for `list_type: literal` and `list_type: sql` fields.
 	- ID: 2026102408470118

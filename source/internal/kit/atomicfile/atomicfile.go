@@ -13,6 +13,8 @@
 package atomicfile
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 )
 
@@ -28,16 +31,24 @@ import (
 // 255 bytes most filesystems allow.
 const tempNameBytes = 64
 
-// tempSeq tells apart the temp files one process makes at once. The exclusive
-// create still catches a clash with one left behind by an earlier process.
+// tempSeq tells apart the temp files one process makes at once.
 var tempSeq atomic.Uint64
 
 // linkFile is os.Link, swapped by the kit's own tests to reach CreateNew's
 // fallback.
 var linkFile = os.Link
 
+// renameFile and pause are os.Rename and time.Sleep, swapped by the kit's own
+// tests to reach the retry in rename.
+var (
+	renameFile = os.Rename
+	pause      = time.Sleep
+)
+
 // WriteFile is os.WriteFile, whole or not at all. perm is a new file's mode
-// before the umask, as there. The file being replaced doesn't lend its mode.
+// before the umask, as there. A file being replaced keeps its own mode. One
+// without its owner write bit is refused with fs.ErrPermission and left alone,
+// since making a file read-only is how a user freezes it.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return Write(path, perm, func(f *os.File) error {
 		_, err := f.Write(data)
@@ -57,24 +68,51 @@ func Write(path string, perm fs.FileMode, fill func(f *os.File) error) error {
 
 // Stage writes a synced temp file beside path and returns its name for Commit,
 // so several files can all be written before any of them goes in. A temp that
-// never gets committed is the caller's to remove.
+// never gets committed is the caller's to remove. The mode and read-only rules
+// are WriteFile's, checked here so a refused file stages nothing.
 func Stage(path string, perm fs.FileMode, fill func(f *os.File) error) (string, error) {
 	target, err := resolve(path)
 	if err != nil {
 		return "", err
 	}
-	return stage(path, target, perm, fill)
+	fi, err := os.Stat(target)
+	if err != nil || !fi.Mode().IsRegular() {
+		// Nothing there, or a folder the rename will trip on. The temp's own
+		// open reports any real trouble.
+		return stage(path, target, perm, fill)
+	}
+	if fi.Mode()&0o200 == 0 {
+		return "", &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	}
+	mode := fi.Mode().Perm()
+	return stage(path, target, mode, func(f *os.File) error {
+		// The umask trimmed the create's mode. Windows has only a read-only
+		// bit, and a read-only file never gets this far.
+		if runtime.GOOS != "windows" {
+			if err := f.Chmod(mode); err != nil {
+				return err
+			}
+		}
+		return fill(f)
+	})
 }
 
 // Commit renames a temp file from Stage over path, then syncs the folder so
-// the rename outlasts a power cut. A failed rename removes the temp.
+// the rename outlasts a power cut. A failed rename removes the temp. Windows
+// won't rename over a file another process has open without delete sharing,
+// as os.Open opens one, so there a busy target gets about a second of retries
+// first.
 func Commit(tmp, path string) error {
 	target, err := resolve(path)
 	if err == nil {
-		err = os.Rename(tmp, target)
+		err = rename(tmp, target)
 	}
 	if err != nil {
 		_ = os.Remove(tmp) // the rename's error is the one to report
+		var le *os.LinkError
+		if errors.As(err, &le) {
+			err = &fs.PathError{Op: le.Op, Path: path, Err: le.Err}
+		}
 		return err
 	}
 	SyncDir(filepath.Dir(target))
@@ -149,11 +187,27 @@ func resolve(path string) (string, error) {
 	if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 		return path, nil
 	}
-	return filepath.EvalSymlinks(path)
+	target, err := filepath.EvalSymlinks(path)
+	var pe *fs.PathError
+	if err != nil && !errors.As(err, &pe) {
+		return "", &fs.PathError{Op: "open", Path: path, Err: err} // a link loop's error names no file
+	}
+	return target, err
 }
 
-// stage makes and fills the temp beside target. An error names path, the name
-// the caller knows, rather than the temp's.
+// rename is os.Rename, tried again while renameBusy says another process has
+// a file open. The waits double from 8ms, about a second in all.
+func rename(oldpath, newpath string) error {
+	err := renameFile(oldpath, newpath)
+	for wait := 8 * time.Millisecond; err != nil && renameBusy(err) && wait <= 512*time.Millisecond; wait *= 2 {
+		pause(wait)
+		err = renameFile(oldpath, newpath)
+	}
+	return err
+}
+
+// stage makes and fills the temp beside target. Its errors name path, the name
+// the caller knows, since the temp is gone by the time anyone reads them.
 func stage(path, target string, perm fs.FileMode, fill func(f *os.File) error) (string, error) {
 	dir, base := filepath.Split(target)
 	if len(base) > tempNameBytes {
@@ -165,25 +219,43 @@ func stage(path, target string, perm fs.FileMode, fill func(f *os.File) error) (
 	}
 	prefix := filepath.Join(dir, "."+base+"."+strconv.Itoa(os.Getpid())+"-")
 	var f *os.File
+	var name string
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		f, err = os.OpenFile(prefix+strconv.FormatUint(tempSeq.Add(1), 36)+".tmp", os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm) // #nosec G304 -- beside the caller's own path
+		name = prefix + tempTag() + ".tmp"
+		f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm) // #nosec G304 -- beside the caller's own path
 		if !errors.Is(err, fs.ErrExist) {
 			break
 		}
 	}
 	if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			return "", &fs.PathError{Op: pe.Op, Path: path, Err: pe.Err}
-		}
-		return "", err
+		return "", named(err, name, path)
 	}
 	if err := finish(f, fill); err != nil {
-		_ = os.Remove(f.Name()) // the write's error is the one to report
-		return "", err
+		_ = os.Remove(name) // the write's error is the one to report
+		return "", named(err, name, path)
 	}
-	return f.Name(), nil
+	return name, nil
+}
+
+// tempTag is the next count and 4 random bytes. The count alone repeats for a
+// run that gets the same pid, as PID 1 in a container does, and 8 temps left
+// by crashed runs would then block every write.
+func tempTag() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // never fails since Go 1.24, and before that the count still differs
+	return strconv.FormatUint(tempSeq.Add(1), 36) + "-" + hex.EncodeToString(b[:])
+}
+
+// named puts path in place of the temp's name in err's PathError. Only this
+// call has that error, since the temp's name is new. Text a fill already
+// wrapped around it keeps the temp's name.
+func named(err error, tmp, path string) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) && pe.Path == tmp {
+		pe.Path = path
+	}
+	return err
 }
 
 // finish fills f, syncs it, and closes it, keeping the first error.
